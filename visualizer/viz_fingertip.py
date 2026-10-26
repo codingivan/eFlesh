@@ -45,9 +45,36 @@ def plot_visualizer(port, baudrate=9600, runtime=180, num_mags=5, record=True):
     time.sleep(0.1)
 
     def get_baseline():
-        baseline_data = sensor_stream.get_data(num_samples=5)
-        return np.mean([reading.data for reading in baseline_data], axis=0)
+        print("Waiting for sensor readings. Leave the fingertip unloaded...")
+        samples = []
+        last_count = sensor_stream.sample_cnt
+        deadline = time.monotonic() + 15
+        while len(samples) < 5:
+            if not sensor_stream.is_alive():
+                raise RuntimeError(
+                    "Sensor process stopped. Check COM3 and the errors above."
+                )
+            if time.monotonic() > deadline:
+                raise RuntimeError(
+                    "No valid baseline received within 15 seconds."
+                )
+            count = sensor_stream.sample_cnt
+            if count != last_count:
+                last_count = count
+                values = np.asarray(
+                    sensor_stream.last_reading.data,
+                    dtype=float,
+                )
 
+                if (
+                    values.shape == (3 * num_mags,)
+                    and np.all(np.isfinite(values))
+                ):
+                    samples.append(values)
+            time.sleep(0.01)
+        baseline = np.mean(samples, axis=0)
+        print("Baseline ready:", baseline)
+        return baseline
     time.sleep(0.4)
     baseline = get_baseline()
 
