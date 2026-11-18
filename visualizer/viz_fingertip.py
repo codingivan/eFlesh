@@ -10,9 +10,25 @@ import platform
 import matplotlib.pyplot as plt
 from reskin_sensor import ReSkinProcess
 
+def eflesh_plot_axes(values):
+    """Match viz_eflesh.py's active black-board display transform (stream order)."""
+    data = np.asarray(values, dtype=float).reshape(5, 3).copy()
+    angles = [-np.pi / 2, -np.pi / 2, np.pi, np.pi / 2, 0.0]
+    data[:, :2] *= -1
+    for index, angle in enumerate(angles):
+        rotation = np.array([
+            [np.cos(angle), -np.sin(angle)],
+            [np.sin(angle), np.cos(angle)],
+        ])
+        data[index, :2] = rotation @ data[index, :2]
+    # Rotate the transformed readings 180 degrees about Y.
+    data[:, 0] *= -1
+    data[:, 2] *= -1
+    return data.ravel()
+
 def get_val_port(provided_port):
     if provided_port:
-        return provided_port if os.path.exists(provided_port) else (print(f"Error: The specified port '{provided_port}' does not exist.") and exit(1))
+        return provided_port  # Let the serial library validate COM ports.
 
     os_name = platform.system()
     candidates = []
@@ -79,48 +95,40 @@ def plot_visualizer(port, baudrate=9600, runtime=180, num_mags=5, record=True):
     baseline = get_baseline()
 
     plt.ion()
-    fig, ax = plt.subplots(figsize=(10, 6))
-    ax.set_title("Real-Time ReSkin Data Visualization")
-    ax.set_xlabel("Time (s)")
-    ax.set_ylabel("Normalized Sensor Values")
+    fig, axes = plt.subplots(num_mags, 1, figsize=(10, 12), sharex=True)
+    axes = np.atleast_1d(axes)
+    # Match the analytical simulator's order using physical sensor locations.
+    sensor_order = [0, 3, 4, 2, 1] if num_mags == 5 else list(range(num_mags))
+    sensor_names = ["Middle", "Top", "Bottom", "Left", "Right"] if num_mags == 5 else [f"Sensor {i}" for i in range(num_mags)]
+    lines = []
+    for sensor_index, ax in enumerate(axes):
+        sensor_lines = []
+        for label, colour in zip(("Bx", "By", "Bz"), ("r", "g", "b")):
+            line, = ax.plot([], [], label=label, color=colour)
+            sensor_lines.append(line)
+        lines.append(sensor_lines)
+        ax.set_title(sensor_names[sensor_index])
+        ax.set_ylabel("Field change (uT)")
+        ax.grid(True)
+        ax.legend(loc="upper right")
+    axes[-1].set_xlabel("Time (s)")
+    fig.tight_layout()
 
     time_data = []
-    bx0, by0, bz0 = [], [], []
-    bx1, by1, bz1 = [], [], []
-    bx2, by2, bz2 = [], [], []
-    bx3, by3, bz3 = [], [], []
-    bx4, by4, bz4 = [], [], []
-
-    y_min, y_max = -400, 400
+    field_data = []
 
     if record:
         filename = f"logs/{time.strftime('%Y-%m-%d')}/run_{time.strftime('%H-%M-%S')}.txt"
         os.makedirs(os.path.dirname(filename), exist_ok=True)
         recorded_data = []
 
-    bx0_line, = ax.plot([], [], label="Bx0 (Solid)", linestyle="-", color="r")
-    by0_line, = ax.plot([], [], label="By0 (Solid)", linestyle="-", color="g")
-    bz0_line, = ax.plot([], [], label="Bz0 (Solid)", linestyle="-", color="b")
-    bx1_line, = ax.plot([], [], label="Bx1 (Dashed)", linestyle="--", color="r")
-    by1_line, = ax.plot([], [], label="By1 (Dashed)", linestyle="--", color="g")
-    bz1_line, = ax.plot([], [], label="Bz1 (Dashed)", linestyle="--", color="b")
-    bx2_line, = ax.plot([], [], label="Bx2 (Dotted)", linestyle=":", color="r")
-    by2_line, = ax.plot([], [], label="By2 (Dotted)", linestyle=":", color="g")
-    bz2_line, = ax.plot([], [], label="Bz2 (Dotted)", linestyle=":", color="b")
-    bx3_line, = ax.plot([], [], label="Bx3 (DashDot)", linestyle="-.", color="r")
-    by3_line, = ax.plot([], [], label="By3 (DashDot)", linestyle="-.", color="g")
-    bz3_line, = ax.plot([], [], label="Bz3 (DashDot)", linestyle="-.", color="b")
-    bx4_line, = ax.plot([], [], label="Bx4 (Solid)", linestyle="-", color="c")
-    by4_line, = ax.plot([], [], label="By4 (Solid)", linestyle="-", color="m")
-    bz4_line, = ax.plot([], [], label="Bz4 (Solid)", linestyle="-", color="y")
-
-    ax.legend()
     start_time = time.time()
 
     try:
-        while time.time() - start_time < runtime:
+        while time.time() - start_time < runtime and plt.fignum_exists(fig.number):
             sensor_data = sensor_stream.get_data(num_samples=1)
             if not sensor_data:
+                plt.pause(0.01)
                 continue
 
             current_time = time.time() - start_time
@@ -134,21 +142,9 @@ def plot_visualizer(port, baudrate=9600, runtime=180, num_mags=5, record=True):
 
             if sensor_data:
                 data = np.array(sensor_data[0].data) - baseline
-            bx0.append(data[0])
-            by0.append(data[1])
-            bz0.append(data[2])
-            bx1.append(data[3])
-            by1.append(data[4])
-            bz1.append(data[5])
-            bx2.append(data[6])
-            by2.append(data[7])
-            bz2.append(data[8])
-            bx3.append(data[9])
-            by3.append(data[10])
-            bz3.append(data[11])
-            bx4.append(data[12])
-            by4.append(data[13])
-            bz4.append(data[14])
+                if num_mags == 5:
+                    data = eflesh_plot_axes(data)
+            field_data.append(data.reshape(num_mags, 3))
 
             if record:
                 recorded_data.append([current_time] + data.tolist())
@@ -156,46 +152,16 @@ def plot_visualizer(port, baudrate=9600, runtime=180, num_mags=5, record=True):
             window_size = 10
             while time_data and (time_data[-1] - time_data[0]) > window_size:
                 time_data.pop(0)
-                bx0.pop(0)
-                by0.pop(0)
-                bz0.pop(0)
-                bx1.pop(0)
-                by1.pop(0)
-                bz1.pop(0)
-                bx2.pop(0)
-                by2.pop(0)
-                bz2.pop(0)
-                bx3.pop(0)
-                by3.pop(0)
-                bz3.pop(0)
-                bx4.pop(0)
-                by4.pop(0)
-                bz4.pop(0)
+                field_data.pop(0)
 
-            all_data = np.concatenate([bx0, by0, bz0, bx1, by1, bz1, bx2, by2, bz2, bx3, by3, bz3, bx4, by4, bz4])
-            min_val, max_val = np.min(all_data), np.max(all_data)
-            y_min = min(y_min, min_val - 0.1)
-            y_max = max(y_max, max_val + 0.1)
-            ax.set_ylim(y_min, y_max)
+            values = np.asarray(field_data)
+            for sensor_index, ax in enumerate(axes):
+                for component, line in enumerate(lines[sensor_index]):
+                    line.set_data(time_data, values[:, sensor_order[sensor_index], component])
+                ax.relim()
+                ax.autoscale_view(scalex=False, scaley=True)
 
-            bx0_line.set_data(time_data, bx0)
-            by0_line.set_data(time_data, by0)
-            bz0_line.set_data(time_data, bz0)
-            bx1_line.set_data(time_data, bx1)
-            by1_line.set_data(time_data, by1)
-            bz1_line.set_data(time_data, bz1)
-            bx2_line.set_data(time_data, bx2)
-            by2_line.set_data(time_data, by2)
-            bz2_line.set_data(time_data, bz2)
-            bx3_line.set_data(time_data, bx3)
-            by3_line.set_data(time_data, by3)
-            bz3_line.set_data(time_data, bz3)
-            bx4_line.set_data(time_data, bx4)
-            by4_line.set_data(time_data, by4)
-            bz4_line.set_data(time_data, bz4)
-
-            if time_data:
-                ax.set_xlim(time_data[0], time_data[-1])
+            axes[-1].set_xlim(max(0, current_time - window_size), max(1, current_time))
 
             fig.canvas.draw()
 
@@ -207,7 +173,7 @@ def plot_visualizer(port, baudrate=9600, runtime=180, num_mags=5, record=True):
         sensor_stream.join()
 
         if record and 'recorded_data' in locals() and recorded_data:
-            np.savetxt(filename, np.array(recorded_data), header="Time,Bx0,By0,Bz0,Bx1,By1,Bz1", delimiter=",")
+            np.savetxt(filename, np.array(recorded_data), header=",".join(["Time"] + [f"B{axis}{i}" for i in range(num_mags) for axis in "xyz"]), delimiter=",")
             print(f"Recorded data saved to {filename}")
         else:
             print("No data recorded or saved.")
