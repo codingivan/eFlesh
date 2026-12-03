@@ -98,7 +98,7 @@ def plot_visualizer(port, baudrate=9600, runtime=180, num_mags=5, record=True):
     fig, axes = plt.subplots(num_mags, 1, figsize=(10, 12), sharex=True)
     axes = np.atleast_1d(axes)
     # Match the analytical simulator's order using physical sensor locations.
-    sensor_order = [0, 3, 4, 2, 1] if num_mags == 5 else list(range(num_mags))
+    sensor_order = [0, 3, 4, 1, 2] if num_mags == 5 else list(range(num_mags))
     sensor_names = ["Middle", "Top", "Bottom", "Left", "Right"] if num_mags == 5 else [f"Sensor {i}" for i in range(num_mags)]
     lines = []
     for sensor_index, ax in enumerate(axes):
